@@ -70,6 +70,18 @@ def _to_vector(embedding: SparseEmbedding) -> SparseVector:
     )
 
 
+class SparseEncoder(Protocol):
+    """The sparse encoder interface shared by indexing and hybrid retrieval pipelines."""
+
+    def embed_documents(self, texts: Sequence[str]) -> list[SparseVector]:
+        """Encode a batch of documents into BM25 term-weight sparse vectors."""
+        ...
+
+    def embed_query(self, text: str) -> SparseVector:
+        """Encode one query into a BM25 sparse vector."""
+        ...
+
+
 class Bm25Encoder:
     """Lazily encode documents and questions with fixed, CPU-only BM25 preprocessing."""
 

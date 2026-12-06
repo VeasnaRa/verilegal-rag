@@ -1,1 +1,1 @@
-"""Dense/sparse text encoders; Qdrant storage and indexing orchestration follow later."""
+"""Dense/sparse text encoders, Qdrant hybrid storage, and regulation indexing orchestration."""

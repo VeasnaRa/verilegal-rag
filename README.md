@@ -105,83 +105,142 @@ API** and requires internet access and provider credentials.
 
 ## Development setup
 
-The commands below cover corpus preparation, encoder examples and validation during development.
+The commands below cover environment setup, CLI and task-runner usage, corpus indexing, and
+component inspection.
 
 ### Requirements
 
-- **Python 3.12** and [uv](https://docs.astral.sh/uv/).
-- Internet access for dependencies and model downloads, with several GB of free disk space.
-- **Docker Engine and Compose** to run Qdrant.
-- Optional: an NVIDIA GPU with a compatible driver. The encoders also support CPU execution.
+- **Python 3.12** and [uv](https://docs.astral.sh/uv/) (all commands run through `uv run`; no
+  global `pip` or `Makefile` is used).
+- Internet access for initial dependency and model downloads, with several GB of free disk space.
+- Optional: an **NVIDIA GPU** with a compatible CUDA driver. Encoders automatically fall back to
+  CPU when CUDA is unavailable.
+- Optional: **Docker Engine and Compose** only if running Qdrant as a standalone server instead of
+  the default embedded local store (`data/qdrant/`).
 
 ### Install and configure
 
-From the repository root:
+From the repository root, install Python 3.12 and project dependencies from `uv.lock`:
 
 ```bash
 uv python install 3.12
 uv sync --locked --all-extras
 ```
 
-For the first setup, copy the configuration template to `.env`; keep an existing `.env`:
+Create a local `.env` from [`.env.example`](.env.example) if one does not already exist:
 
 ```bash
 cp .env.example .env
 ```
 
-The default `VERILEGAL_DEVICE=auto` selects CUDA when available and CPU otherwise. Set it to
-`cpu` to force CPU execution. Corpus preparation and local encoder examples do not require
-an LLM API key. The Mistral integration will use `MISTRAL_API_KEY` from `.env`.
-
-### Prepare the regulation corpus
-
-French XHTML snapshots are included in `data/raw/regulations/`. Parse them into JSONL chunks:
+Verify Python, PyTorch and GPU/CPU detection:
 
 ```bash
-uv run verilegal ingest regulations
+uv run poe gpu
 ```
 
-This writes `rgpd.fr.jsonl`, `dora.fr.jsonl` and `aiact.fr.jsonl` to `data/processed/`, plus an
-ingestion report under `reports/`. Chunks preserve article structure, parent-child links,
-source references and text hashes.
+Key defaults in `.env`:
 
-To explicitly refresh the source snapshots and regenerate the corpus:
+- `VERILEGAL_DEVICE=auto` selects CUDA when available and CPU otherwise (`cpu` forces CPU mode).
+- `VERILEGAL_QDRANT_PATH=data/qdrant` stores the vector index locally on disk without Docker.
+- Corpus preparation, indexing and retrieval examples run locally without an API key;
+  `MISTRAL_API_KEY` is reserved for LLM generation.
+
+### Command guide: `verilegal` CLI vs. `poe` tasks
+
+Development workflows use two entry points inside `uv run`:
+
+1. **Application CLI (`uv run verilegal ...`)** — runs corpus fetching, parsing/chunking, Qdrant
+   indexing and dataset validation. Inspect available commands and options at any level with
+   `--help`:
+
+   ```bash
+   uv run verilegal --help
+   uv run verilegal ingest regulations --help
+   uv run verilegal index regulations --help
+   uv run verilegal eval retrieval --help
+   ```
+
+2. **Development task runner (`uv run poe ...`)** — runs formatting, linting, static typing, tests
+   and developer utilities defined in [`pyproject.toml`](pyproject.toml). List configured tasks with:
+
+   ```bash
+   uv run poe --help
+   ```
+
+   | Task | Command | Purpose |
+   |---|---|---|
+   | Full quality gate | `uv run poe check` | Format (`ruff`), lint (`ruff`), type-check (`mypy`) and run unit tests |
+   | CI check (read-only) | `uv run poe check-ci` | Non-mutating format/lint check, `mypy` and unit tests |
+   | Unit tests | `uv run poe test` | Offline unit suite with coverage (`-m "not integration"`) |
+   | All tests (`tests/`) | `uv run poe test-all` | Unit and integration tests under `tests/` |
+   | Format / lint / types | `uv run poe fmt` / `lint` / `type` | Run individual code-quality checks |
+   | GPU check | `uv run poe gpu` | Report CUDA availability and active GPU device |
+   | Git hooks | `uv run poe setup-hooks` | Install `pre-commit` hooks |
+
+### Prepare and index the regulation corpus
+
+French XHTML snapshots are included in `data/raw/regulations/`. Run ingestion and indexing in
+order:
 
 ```bash
+# 1. Parse snapshots into parent/child JSONL chunks in data/processed/ + sanity report in reports/
+uv run verilegal ingest regulations
+
+# 2. Encode chunks (BGE-M3 dense + BM25 sparse) and upsert into Qdrant (data/qdrant/)
+uv run verilegal index regulations
+```
+
+Useful flags (pass `--help` to inspect all options):
+
+```bash
+# Process a single regulation (-s rgpd | dora | aiact, repeatable) or rebuild the Qdrant collection
+uv run verilegal index regulations -s rgpd --recreate
+
+# Re-download official XHTML snapshots from EUR-Lex Cellar and update the manifest
 uv run verilegal fetch
-uv run verilegal ingest regulations
 ```
 
-### Inspect dense and sparse encoding
+### Inspect encoders and hybrid retrieval
 
-After ingestion, run the examples to inspect real vectors for regulation passages and a question:
+After ingestion and indexing, run the standalone scripts in `tests_components/` (the first run
+downloads BGE-M3 and FastEmbed BM25 weights if not yet cached):
 
 ```bash
+# Inspect dense (BGE-M3) and sparse (BM25) vectors on sample regulation passages
 uv run python tests_components/demo_embeddings.py
 uv run python tests_components/demo_sparse.py
+
+# Compare dense, BM25 and RRF hybrid search + parent-article lookup on data/qdrant/
+uv run python tests_components/demo_hybrid.py
+
+# Rerank Hybrid RRF top-20 -> top-5 with the BGE cross-encoder
+uv run python tests_components/demo_reranker.py
+
+# Route explicit French/English article and recital references ahead of hybrid search
+uv run python tests_components/demo_router.py
+
+# Pass --help or custom query, regulation scope (-r) and result count (--top-k / --top-n)
+uv run python tests_components/demo_hybrid.py --help
+uv run python tests_components/demo_reranker.py --question "Délai de notification d'incident majeur TIC" -r dora --top-k 20 --top-n 3
 ```
 
-The first run may download model resources. The examples print dense-vector similarities or
-sparse term weights; they demonstrate encoding rather than full retrieval performance.
-
-Run the real-model component tests with:
+Run all real-model component smoke tests with `pytest`:
 
 ```bash
 uv run pytest tests_components -m integration -s -v
 ```
 
-Encoder models, batch sizes and BM25 preprocessing are configured in
-[`.env.example`](.env.example).
+### Optional: Qdrant server mode via Docker
 
-### Start the development vector database
+By default, Qdrant runs embedded on disk (`VERILEGAL_QDRANT_PATH=data/qdrant`). To run a Qdrant
+server container instead (`localhost:6333` REST / `localhost:6334` gRPC), set
+`VERILEGAL_QDRANT_URL=http://localhost:6333` in `.env` and start the service:
 
 ```bash
 uv run poe qdrant
 uv run pytest tests/integration/test_qdrant.py -v
 ```
-
-Qdrant exposes REST on `localhost:6333` and gRPC on `localhost:6334`. The integration test
-checks connectivity to the service.
 
 ## Validation and evaluation
 
@@ -194,10 +253,13 @@ uv run poe check
 This runs formatting, linting, type checking and unit tests. Unit tests use fixtures and fake
 model backends without network requests or model downloads.
 
-Validate retrieval benchmark labels against the local regulation snapshots:
+Validate retrieval benchmark labels against the local regulation snapshots, and run the 5-mode
+retrieval ablation (`dense`, `bm25`, `hybrid`, `hybrid+rerank`, `hybrid+rerank+router`) against an
+indexed Qdrant collection:
 
 ```bash
 uv run verilegal eval validate-retrieval
+uv run verilegal eval retrieval --ablation
 ```
 
 The development benchmark contains **90 questions**, spanning exact article references,
@@ -239,9 +301,10 @@ for human review. It does not provide legal advice or certify regulatory complia
 
 | Path | Contents |
 |---|---|
-| [`src/verilegal/`](src/verilegal/) | Application package: configuration, domain models, ingestion, encoders and evaluation tooling |
+| [`src/verilegal/`](src/verilegal/) | Application package: configuration, domain models, ingestion, indexing, hybrid retrieval and evaluation tooling |
 | [`data/raw/regulations/`](data/raw/regulations/) | Regulation snapshots and provenance manifest |
 | `data/processed/` | Generated JSONL corpus |
+| `data/qdrant/` | Local embedded Qdrant vector index (generated) |
 | [`eval/`](eval/) | Development benchmark and annotation documentation |
 | [`tests/`](tests/) | Unit and integration tests |
 | [`tests_components/`](tests_components/) | Real-model demonstrations and component tests |
