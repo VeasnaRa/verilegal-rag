@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     llm_max_concurrency: PositiveInt = 1
     llm_max_retries: NonNegativeInt = 6
     llm_timeout_seconds: PositiveInt = 60
+    mistral_api_key: SecretStr | None = Field(default=None, validation_alias="MISTRAL_API_KEY")
     gemini_api_key: SecretStr | None = Field(default=None, validation_alias="GEMINI_API_KEY")
 
     # Observability

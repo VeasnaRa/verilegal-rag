@@ -18,6 +18,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "VERILEGAL_QDRANT_TIMEOUT_SECONDS",
         "VERILEGAL_QDRANT_UPSERT_BATCH_SIZE",
         "MISTRAL_API_KEY",
+        "GEMINI_API_KEY",
     ):
         monkeypatch.delenv(var, raising=False)
 
@@ -34,6 +35,7 @@ def test_defaults() -> None:
     assert settings.qdrant_upsert_batch_size == 128
     assert settings.llm_max_concurrency == 1
     assert settings.mistral_api_key is None
+    assert settings.gemini_api_key is None
 
 
 @pytest.mark.usefixtures("clean_env")
@@ -41,12 +43,16 @@ def test_reads_prefixed_and_unprefixed_env(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("VERILEGAL_DEVICE", "cpu")
     monkeypatch.setenv("VERILEGAL_EMBED_BATCH_SIZE", "4")
     monkeypatch.setenv("MISTRAL_API_KEY", "secret-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-secret")
     settings = Settings(_env_file=None)
     assert settings.device == "cpu"
     assert settings.embed_batch_size == 4
     assert settings.mistral_api_key is not None
     assert settings.mistral_api_key.get_secret_value() == "secret-key"
     assert "secret-key" not in repr(settings)
+    assert settings.gemini_api_key is not None
+    assert settings.gemini_api_key.get_secret_value() == "gemini-secret"
+    assert "gemini-secret" not in repr(settings)
 
 
 @pytest.mark.usefixtures("clean_env")
